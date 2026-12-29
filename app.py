@@ -219,7 +219,10 @@ def admin():
     stats={"users":User.query.count(),"posts":Post.query.count(),"requests":SwapRequest.query.count()}
     posts=Post.query.order_by(Post.created_at.desc()).limit(30).all()
     return render_template("admin.html",stats=stats,posts=posts)
-@app.get("/health")\ndef health():\n    return {"status":"ok","service":"skillswap-lanka"}, 200\n@app.errorhandler(404)
+@app.get("/health")
+def health():
+    return {"status":"ok","service":"skillswap-lanka"}, 200
+@app.errorhandler(404)
 def not_found(_): return render_template("error.html",code=404,message="We couldn't find that page."),404
 @app.errorhandler(403)
 def forbidden(_): return render_template("error.html",code=403,message="You don't have permission to do that."),403
