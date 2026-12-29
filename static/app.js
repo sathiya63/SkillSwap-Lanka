@@ -1,7 +1,1 @@
-const toggle = document.getElementById('menu-toggle');
-const nav = document.getElementById('navlinks');
-if (toggle && nav) toggle.addEventListener('click', () => { const open = nav.classList.toggle('open'); toggle.setAttribute('aria-expanded', String(open)); });
-if ('IntersectionObserver' in window) {
- const observer = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { entry.target.classList.add('visible'); observer.unobserve(entry.target); } }), {threshold: 0.08});
- document.querySelectorAll('.feature,.listing,.stat,.section-heading').forEach(el => { el.classList.add('reveal'); observer.observe(el); });
-}
+document.addEventListener("DOMContentLoaded",()=>{document.querySelectorAll("form").forEach(form=>{form.addEventListener("submit",()=>{const button=form.querySelector('button[type="submit"],button:not([type])');if(button){button.dataset.original=button.textContent;button.disabled=true;button.textContent="Please wait…";}})});document.querySelectorAll(".flash").forEach(node=>{window.setTimeout(()=>{node.style.opacity="0";node.style.transform="translateY(-5px)";node.style.transition="all .4s";window.setTimeout(()=>node.remove(),450)},5500)});});
