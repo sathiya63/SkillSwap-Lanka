@@ -1,235 +1,226 @@
 import os
-import sqlite3
 from datetime import datetime
 from functools import wraps
-from pathlib import Path
 from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import check_password_hash, generate_password_hash
+from sqlalchemy import or_
 
-BASE_DIR = Path(__file__).resolve().parent
 app = Flask(__name__)
-app.config.update(SECRET_KEY=os.environ.get('SECRET_KEY', 'local-development-only-change-before-deploy'), DATABASE=str(BASE_DIR / 'skillswap.db'), SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax')
-CATEGORIES = {'skill': 'Skill Exchange', 'job': 'Jobs', 'item': 'Item Exchange'}
-AREAS = ['Colombo','Gampaha','Ragama','Negombo','Kandy','Galle','Matara','Kurunegala','Jaffna','Kalutara','Other']
+app.config.update(
+    SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-change-this"),
+    SQLALCHEMY_DATABASE_URI=os.environ.get("DATABASE_URL", "sqlite:///skillswap.db").replace("postgres://", "postgresql://", 1),
+    SQLALCHEMY_TRACK_MODIFICATIONS=False,
+    SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "false").lower() == "true",
+)
+db = SQLAlchemy(app)
+AREAS = ["Colombo","Gampaha","Ragama","Negombo","Kandy","Galle","Matara","Kurunegala","Jaffna","Kalutara","Other"]
+CATEGORIES = {"skill":"Skill exchange","job":"Opportunities","item":"Items"}
+class User(db.Model):
+    id=db.Column(db.Integer,primary_key=True)
+    name=db.Column(db.String(70),nullable=False)
+    email=db.Column(db.String(160),unique=True,nullable=False,index=True)
+    password_hash=db.Column(db.String(255),nullable=False)
+    area=db.Column(db.String(70),nullable=False)
+    skills=db.Column(db.String(300),default="")
+    created_at=db.Column(db.DateTime,default=datetime.utcnow)
+    posts=db.relationship("Post",backref="owner",cascade="all, delete-orphan")
+class Post(db.Model):
+    id=db.Column(db.Integer,primary_key=True)
+    user_id=db.Column(db.Integer,db.ForeignKey("user.id"),nullable=False,index=True)
+    category=db.Column(db.String(12),nullable=False,index=True)
+    title=db.Column(db.String(110),nullable=False)
+    description=db.Column(db.String(2200),nullable=False)
+    area=db.Column(db.String(70),nullable=False,index=True)
+    offer=db.Column(db.String(180),default="")
+    created_at=db.Column(db.DateTime,default=datetime.utcnow,index=True)
+    active=db.Column(db.Boolean,default=True,index=True)
+class SwapRequest(db.Model):
+    id=db.Column(db.Integer,primary_key=True)
+    post_id=db.Column(db.Integer,db.ForeignKey("post.id"),nullable=False)
+    sender_id=db.Column(db.Integer,db.ForeignKey("user.id"),nullable=False)
+    message=db.Column(db.String(700),nullable=False)
+    status=db.Column(db.String(20),default="pending")
+    created_at=db.Column(db.DateTime,default=datetime.utcnow)
+    post=db.relationship("Post")
+    sender=db.relationship("User")
 
-def db():
-    if 'db' not in g:
-        g.db = sqlite3.connect(app.config['DATABASE'])
-        g.db.row_factory = sqlite3.Row
-        g.db.execute('PRAGMA foreign_keys = ON')
-    return g.db
-
-@app.teardown_appcontext
-def close_db(_error):
-    connection = g.pop('db', None)
-    if connection is not None: connection.close()
-
-def init_db():
-    with app.app_context():
-        db().executescript('''
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            email TEXT NOT NULL UNIQUE,
-            password_hash TEXT NOT NULL,
-            area TEXT NOT NULL,
-            skills TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE TABLE IF NOT EXISTS posts (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            category TEXT NOT NULL CHECK(category IN ('skill','job','item')),
-            title TEXT NOT NULL,
-            description TEXT NOT NULL,
-            area TEXT NOT NULL,
-            offer TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE INDEX IF NOT EXISTS idx_posts_category ON posts(category);
-        CREATE INDEX IF NOT EXISTS idx_posts_area ON posts(area);
-        ''')
-        db().commit()
-
+def current_user():
+    uid=session.get("user_id")
+    return db.session.get(User,uid) if uid else None
 @app.before_request
-def load_user_and_csrf():
-    g.user = None
-    if 'csrf_token' not in session:
+def load_user():
+    g.user=current_user()
+    if "csrf" not in session:
         import secrets
-        session['csrf_token'] = secrets.token_urlsafe(32)
-    if session.get('user_id'):
-        g.user = db().execute('SELECT * FROM users WHERE id=?', (session['user_id'],)).fetchone()
-        if g.user is None: session.pop('user_id', None)
-    if request.method == 'POST':
+        session["csrf"]=secrets.token_urlsafe(32)
+    if request.method=="POST":
         from hmac import compare_digest
-        if not compare_digest(str(session['csrf_token']), str(request.form.get('csrf_token',''))):
-            abort(400, description='Invalid form token. Refresh and try again.')
-
+        if not compare_digest(str(session.get("csrf","")),str(request.form.get("csrf",""))):
+            abort(400)
 @app.context_processor
-def common():
-    return dict(categories=CATEGORIES, areas=AREAS, csrf_token=session.get('csrf_token',''))
-
+def inject_globals():
+    return {"areas":AREAS,"categories":CATEGORIES,"csrf":session.get("csrf",""),"year":datetime.utcnow().year}
 def login_required(fn):
     @wraps(fn)
-    def wrapped(*args, **kwargs):
-        if g.user is None:
-            flash('Please log in first.', 'warning')
-            return redirect(url_for('login'))
-        return fn(*args, **kwargs)
-    return wrapped
-
-def get_post(post_id):
-    post = db().execute('''SELECT p.*, u.name AS author FROM posts p JOIN users u ON u.id=p.user_id WHERE p.id=?''', (post_id,)).fetchone()
-    if post is None: abort(404)
+    def wrapper(*a,**kw):
+        if not g.user:
+            flash("Please sign in to continue.","info")
+            return redirect(url_for("login"))
+        return fn(*a,**kw)
+    return wrapper
+def get_post(pid):
+    post=db.get_or_404(Post,pid)
+    if not post.active and (not g.user or g.user.id!=post.user_id):
+        abort(404)
     return post
-
-@app.route('/')
+@app.get("/")
 def home():
-    counts = {row['category']: row['n'] for row in db().execute('SELECT category, COUNT(*) n FROM posts GROUP BY category')}
-    recent = db().execute('''SELECT p.*,u.name AS author FROM posts p JOIN users u ON p.user_id=u.id ORDER BY p.id DESC LIMIT 6''').fetchall()
-    return render_template('home.html', recent=recent, counts=counts)
-
-@app.route('/explore')
+    recent=Post.query.filter_by(active=True).order_by(Post.created_at.desc()).limit(6).all()
+    counts={k:Post.query.filter_by(category=k,active=True).count() for k in CATEGORIES}
+    return render_template("home.html",recent=recent,counts=counts)
+@app.get("/explore")
 def explore():
-    category = request.args.get('category','').strip()
-    area = request.args.get('area','').strip()
-    q = request.args.get('q','').strip()[:100]
-    sql = 'SELECT p.*,u.name AS author FROM posts p JOIN users u ON p.user_id=u.id WHERE 1=1'
-    params=[]
-    if category in CATEGORIES:
-        sql += ' AND p.category=?'; params.append(category)
-    if area:
-        sql += ' AND p.area LIKE ?'; params.append('%'+area+'%')
-    if q:
-        sql += ' AND (p.title LIKE ? OR p.description LIKE ? OR p.offer LIKE ?)'; params += ['%'+q+'%']*3
-    sql += ' ORDER BY p.id DESC LIMIT 150'
-    posts = db().execute(sql,params).fetchall()
-    return render_template('explore.html',posts=posts, category=category, area=area,q=q)
-
-@app.route('/register', methods=['GET','POST'])
+    category=request.args.get("category","")
+    area=request.args.get("area","")
+    q=request.args.get("q","").strip()[:100]
+    query=Post.query.filter_by(active=True)
+    if category in CATEGORIES: query=query.filter_by(category=category)
+    if area in AREAS: query=query.filter_by(area=area)
+    if q: query=query.filter(or_(Post.title.ilike(f"%{q}%"),Post.description.ilike(f"%{q}%"),Post.offer.ilike(f"%{q}%")))
+    posts=query.order_by(Post.created_at.desc()).limit(120).all()
+    return render_template("explore.html",posts=posts,category=category,area=area,q=q)
+@app.route("/register",methods=["GET","POST"])
 def register():
-    if g.user: return redirect(url_for('dashboard'))
-    if request.method=='POST':
-        name=request.form.get('name','').strip()[:70]
-        email=request.form.get('email','').strip().lower()[:150]
-        password=request.form.get('password','')
-        area=request.form.get('area','').strip()[:70]
-        skills=request.form.get('skills','').strip()[:250]
-        if not name or '@' not in email or not area or len(password)<8:
-            flash('Complete all required fields. Password must have 8+ characters.','error')
+    if g.user: return redirect(url_for("dashboard"))
+    if request.method=="POST":
+        name=request.form.get("name","").strip()[:70]
+        email=request.form.get("email","").strip().lower()[:160]
+        password=request.form.get("password","")
+        area=request.form.get("area","")
+        skills=request.form.get("skills","").strip()[:300]
+        if len(name)<2 or "@" not in email or area not in AREAS or len(password)<10:
+            flash("Enter valid details. Use a password with at least 10 characters.","error")
+        elif User.query.filter_by(email=email).first():
+            flash("That email is already registered. Please sign in.","error")
         else:
-            try:
-                cur=db().execute('INSERT INTO users(name,email,password_hash,area,skills) VALUES(?,?,?,?,?)', (name,email,generate_password_hash(password),area,skills))
-                db().commit()
-                session.clear()
-                import secrets
-                session['csrf_token']=secrets.token_urlsafe(32)
-                session['user_id']=cur.lastrowid
-                flash('Account created successfully!','success')
-                return redirect(url_for('dashboard'))
-            except sqlite3.IntegrityError:
-                flash('That email is already registered.','error')
-    return render_template('auth.html', mode='register')
-
-@app.route('/login', methods=['GET','POST'])
-def login():
-    if g.user: return redirect(url_for('dashboard'))
-    if request.method=='POST':
-        email=request.form.get('email','').strip().lower()
-        password=request.form.get('password','')
-        user=db().execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
-        if user and check_password_hash(user['password_hash'],password):
-            session.clear()
+            user=User(name=name,email=email,password_hash=generate_password_hash(password),area=area,skills=skills)
+            db.session.add(user); db.session.commit()
+            session.clear(); session["user_id"]=user.id
             import secrets
-            session['csrf_token']=secrets.token_urlsafe(32)
-            session['user_id']=user['id']
-            flash('Welcome back!','success')
-            return redirect(url_for('dashboard'))
-        flash('Incorrect email or password.','error')
-    return render_template('auth.html',mode='login')
-
-@app.route('/logout', methods=['POST'])
+            session["csrf"]=secrets.token_urlsafe(32)
+            return redirect(url_for("dashboard"))
+    return render_template("auth.html",mode="register")
+@app.route("/login",methods=["GET","POST"])
+def login():
+    if g.user: return redirect(url_for("dashboard"))
+    if request.method=="POST":
+        email=request.form.get("email","").strip().lower()
+        user=User.query.filter_by(email=email).first()
+        if user and check_password_hash(user.password_hash,request.form.get("password","")):
+            session.clear(); session["user_id"]=user.id
+            import secrets
+            session["csrf"]=secrets.token_urlsafe(32)
+            return redirect(url_for("dashboard"))
+        flash("Email or password is incorrect.","error")
+    return render_template("auth.html",mode="login")
+@app.post("/logout")
 @login_required
 def logout():
-    session.clear()
-    flash('You have logged out.','success')
-    return redirect(url_for('home'))
-
-@app.route('/dashboard')
+    session.clear(); flash("You have signed out.","success")
+    return redirect(url_for("home"))
+@app.get("/dashboard")
 @login_required
 def dashboard():
-    posts=db().execute('SELECT * FROM posts WHERE user_id=? ORDER BY id DESC',(g.user['id'],)).fetchall()
-    jobs=db().execute("SELECT p.*,u.name AS author FROM posts p JOIN users u ON p.user_id=u.id WHERE p.category='job' AND p.user_id!=? ORDER BY p.id DESC LIMIT 100",(g.user['id'],)).fetchall()
-    user_skills=[s.strip().lower() for s in g.user['skills'].split(',') if len(s.strip())>=2]
-    def score(job):
-        text=(job['title']+' '+job['description']).lower()
-        return (5 if g.user['area'].lower() in job['area'].lower() else 0)+sum(3 for s in user_skills if s in text)
-    matches=sorted((j for j in jobs if score(j)>0),key=score,reverse=True)[:3]
-    return render_template('dashboard.html',posts=posts,matches=matches)
-
-@app.route('/post/new', methods=['GET','POST'])
+    my_posts=Post.query.filter_by(user_id=g.user.id).order_by(Post.created_at.desc()).all()
+    incoming=SwapRequest.query.join(Post).filter(Post.user_id==g.user.id).order_by(SwapRequest.created_at.desc()).limit(20).all()
+    outgoing=SwapRequest.query.filter_by(sender_id=g.user.id).order_by(SwapRequest.created_at.desc()).limit(20).all()
+    return render_template("dashboard.html",posts=my_posts,incoming=incoming,outgoing=outgoing)
+def validate_post():
+    category=request.form.get("category","")
+    title=request.form.get("title","").strip()
+    description=request.form.get("description","").strip()
+    area=request.form.get("area","")
+    offer=request.form.get("offer","").strip()
+    if category not in CATEGORIES:return None,"Choose a valid category."
+    if not 4<=len(title)<=110:return None,"Title must be 4–110 characters."
+    if not 15<=len(description)<=2200:return None,"Description must be 15–2,200 characters."
+    if area not in AREAS:return None,"Choose a listed area."
+    if len(offer)>180:return None,"Exchange details are too long."
+    return (category,title,description,area,offer),None
+@app.route("/post/new",methods=["GET","POST"])
 @login_required
 def new_post():
-    if request.method=='POST':
-        data, error=validate_post()
-        if error: flash(error,'error')
-        else:
-            cur=db().execute('INSERT INTO posts(user_id,category,title,description,area,offer) VALUES(?,?,?,?,?,?)',(g.user['id'],*data))
-            db().commit()
-            flash('Your post is live!','success')
-            return redirect(url_for('post_detail',post_id=cur.lastrowid))
-    return render_template('post_form.html',post=None)
-
-def validate_post():
-    category=request.form.get('category','').strip()
-    title=request.form.get('title','').strip()
-    description=request.form.get('description','').strip()
-    area=request.form.get('area','').strip()
-    offer=request.form.get('offer','').strip()
-    if category not in CATEGORIES: return None,'Choose a valid category.'
-    if not (4<=len(title)<=100): return None,'Title must be 4–100 characters.'
-    if not (10<=len(description)<=2000): return None,'Description must be 10–2000 characters.'
-    if not (2<=len(area)<=70): return None,'Enter a valid area.'
-    if len(offer)>160: return None,'Exchange/requirements text must be under 160 characters.'
-    return (category,title,description,area,offer),None
-
-@app.route('/post/<int:post_id>')
-def post_detail(post_id):
-    return render_template('detail.html',post=get_post(post_id))
-
-@app.route('/post/<int:post_id>/edit',methods=['GET','POST'])
-@login_required
-def edit_post(post_id):
-    post=get_post(post_id)
-    if post['user_id']!=g.user['id']: abort(403)
-    if request.method=='POST':
+    if request.method=="POST":
         data,error=validate_post()
-        if error: flash(error,'error')
+        if error: flash(error,"error")
         else:
-            db().execute('''UPDATE posts SET category=?,title=?,description=?,area=?,offer=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?''',(*data,post_id,g.user['id']))
-            db().commit()
-            flash('Post updated successfully!','success')
-            return redirect(url_for('post_detail',post_id=post_id))
-    return render_template('post_form.html',post=post)
-
-@app.route('/post/<int:post_id>/delete',methods=['POST'])
+            post=Post(user_id=g.user.id,category=data[0],title=data[1],description=data[2],area=data[3],offer=data[4])
+            db.session.add(post); db.session.commit()
+            return redirect(url_for("detail",pid=post.id))
+    return render_template("post_form.html",post=None)
+@app.get("/post/<int:pid>")
+def detail(pid):
+    return render_template("detail.html",post=get_post(pid))
+@app.route("/post/<int:pid>/edit",methods=["GET","POST"])
 @login_required
-def delete_post(post_id):
-    post=get_post(post_id)
-    if post['user_id']!=g.user['id']: abort(403)
-    db().execute('DELETE FROM posts WHERE id=? AND user_id=?',(post_id,g.user['id']))
-    db().commit()
-    flash('Post deleted.','success')
-    return redirect(url_for('dashboard'))
-
+def edit_post(pid):
+    post=get_post(pid)
+    if post.user_id!=g.user.id: abort(403)
+    if request.method=="POST":
+        data,error=validate_post()
+        if error: flash(error,"error")
+        else:
+            post.category,post.title,post.description,post.area,post.offer=data
+            db.session.commit(); flash("Listing updated.","success")
+            return redirect(url_for("detail",pid=pid))
+    return render_template("post_form.html",post=post)
+@app.post("/post/<int:pid>/close")
+@login_required
+def close_post(pid):
+    post=get_post(pid)
+    if post.user_id!=g.user.id: abort(403)
+    post.active=False; db.session.commit()
+    flash("Listing marked as closed.","success")
+    return redirect(url_for("dashboard"))
+@app.post("/post/<int:pid>/request")
+@login_required
+def request_swap(pid):
+    post=get_post(pid)
+    if post.user_id==g.user.id: abort(403)
+    message=request.form.get("message","").strip()[:700]
+    if len(message)<10:
+        flash("Please write a short message (at least 10 characters).","error")
+    elif SwapRequest.query.filter_by(post_id=pid,sender_id=g.user.id).first():
+        flash("You have already contacted the listing owner about this post.","info")
+    else:
+        db.session.add(SwapRequest(post_id=pid,sender_id=g.user.id,message=message))
+        db.session.commit(); flash("Your request was sent.","success")
+    return redirect(url_for("detail",pid=pid))
+@app.post("/request/<int:rid>/status")
+@login_required
+def request_status(rid):
+    item=db.get_or_404(SwapRequest,rid)
+    if item.post.user_id!=g.user.id: abort(403)
+    status=request.form.get("status")
+    if status not in ("accepted","declined"): abort(400)
+    item.status=status; db.session.commit()
+    return redirect(url_for("dashboard"))
+@app.get("/admin")
+@login_required
+def admin():
+    if not os.environ.get("ADMIN_EMAIL") or g.user.email.lower()!=os.environ["ADMIN_EMAIL"].lower(): abort(404)
+    stats={"users":User.query.count(),"posts":Post.query.count(),"requests":SwapRequest.query.count()}
+    posts=Post.query.order_by(Post.created_at.desc()).limit(30).all()
+    return render_template("admin.html",stats=stats,posts=posts)
 @app.errorhandler(404)
-def missing(_): return render_template('error.html',code=404,message='Page not found'),404
+def not_found(_): return render_template("error.html",code=404,message="We couldn't find that page."),404
 @app.errorhandler(403)
-def forbidden(_): return render_template('error.html',code=403,message='You cannot edit this post'),403
+def forbidden(_): return render_template("error.html",code=403,message="You don't have permission to do that."),403
 @app.errorhandler(400)
-def bad_request(_): return render_template('error.html',code=400,message='Invalid request. Refresh the page.'),400
-
-init_db()
-if __name__=='__main__':
+def bad_request(_): return render_template("error.html",code=400,message="Your request could not be verified. Refresh and try again."),400
+with app.app_context():
+    db.create_all()
+if __name__=="__main__":
     app.run(debug=True)
