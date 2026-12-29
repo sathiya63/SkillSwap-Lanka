@@ -111,11 +111,11 @@ def sitemap():
 @app.get("/robots.txt")
 def robots():
     content = (
-        "User-agent: *\\n"
-        "Allow: /\\n"
-        "Disallow: /dashboard\\n"
-        "Disallow: /admin\\n"
-        "Sitemap: https://skillswap-lanka.ethiodeploy.app/sitemap.xml\\n"
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /dashboard\n"
+        "Disallow: /admin\n"
+        "Sitemap: https://skillswap-lanka.ethiodeploy.app/sitemap.xml\n"
     )
     return Response(content, mimetype="text/plain")
 
