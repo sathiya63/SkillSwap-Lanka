@@ -7,6 +7,11 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from sqlalchemy import or_
 
 app = Flask(__name__)
+database_url = os.environ.get("DATABASE_URL", "sqlite:///skillswap.db")
+if database_url.startswith("postgres://"):
+    database_url = database_url.replace("postgres://", "postgresql+psycopg://", 1)
+elif database_url.startswith("postgresql://"):
+    database_url = database_url.replace("postgresql://", "postgresql+psycopg://", 1)
 app.config.update(
     SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-change-this"),
     SQLALCHEMY_DATABASE_URI=database_url,
