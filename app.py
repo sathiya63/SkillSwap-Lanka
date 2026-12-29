@@ -105,8 +105,8 @@ def register():
         password=request.form.get("password","")
         area=request.form.get("area","")
         skills=request.form.get("skills","").strip()[:300]
-        if len(name)<2 or "@" not in email or area not in AREAS or len(password)<10:
-            flash("Enter valid details. Use a password with at least 10 characters.","error")
+        if len(name)<2 or "@" not in email or area not in AREAS or len(password)<8:
+            flash("Enter valid details. Use a password with at least 8 characters.","error")
         elif User.query.filter_by(email=email).first():
             flash("That email is already registered. Please sign in.","error")
         else:
