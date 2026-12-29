@@ -1,18 +1,1 @@
-# SkillSwap Lanka
-
-A Flask-powered community platform to exchange skills, discover local jobs and exchange useful items across Sri Lanka.
-
-## Run locally
-```bash
-python -m venv .venv
-# Windows: .venv\\Scripts\\activate
-# macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-python app.py
-```
-Open http://127.0.0.1:5000.
-
-## Deploy publicly on Render
-This repository includes a Render Blueprint in `render.yaml`. In Render, choose **New → Blueprint**, connect this GitHub repository, and apply the blueprint. Render will build the Flask app and provide a public `.onrender.com` URL.
-
-**Important database note:** this starter currently uses SQLite in the app directory. Render's free web service has an ephemeral filesystem, so user accounts and posts may be lost when the service restarts or redeploys. Before inviting real users, migrate the database to managed PostgreSQL or use a paid persistent disk. Never put passwords or secret keys in the repository.
+# SkillSwap Lanka 🇱🇰\n\nA community platform to discover skills, opportunities and useful items across Sri Lanka.\n\n## Stack\n- Flask + SQLAlchemy\n- PostgreSQL (Neon free tier) or SQLite for local development\n- Render web service\n\n## Local run\n\n```bash\npython -m venv .venv\n# Windows: .venv\\Scripts\\activate\n# macOS/Linux: source .venv/bin/activate\npip install -r requirements.txt\npython app.py\n```\n\nOpen http://127.0.0.1:5000.\n\n## Deployment\nCreate a free PostgreSQL project on Neon and set its pooled connection string as `DATABASE_URL` in Render. Set `SECRET_KEY` to a long random secret and `ADMIN_EMAIL` to the account that should see `/admin`. Connect this repository to Render and deploy branch `redesign-v2`.\n\n**Free tier note:** Render free web services sleep after 15 minutes idle and use an ephemeral filesystem. Use external PostgreSQL for persistent user accounts and listings. Neon free plan currently includes 1 GB storage per project, 100 compute-hours and 5 GB egress; limits may change. Render free PostgreSQL expires after 30 days, so it is not selected here.\n\n## Safety\nNever publish passwords, private phone numbers, addresses or payment details in public listing descriptions. Arrange exchanges safely with trusted adults where appropriate. This project does not collect or process payments.\n
