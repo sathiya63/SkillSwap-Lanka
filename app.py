@@ -1,7 +1,7 @@
 import os
 from datetime import datetime
 from functools import wraps
-from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import check_password_hash, generate_password_hash
 from sqlalchemy import or_
@@ -85,6 +85,40 @@ def home():
     recent=Post.query.filter_by(active=True).order_by(Post.created_at.desc()).limit(6).all()
     counts={k:Post.query.filter_by(category=k,active=True).count() for k in CATEGORIES}
     return render_template("home.html",recent=recent,counts=counts)
+@app.get("/sitemap.xml")
+def sitemap():
+    from xml.sax.saxutils import escape
+
+    base_url = "https://skillswap-lanka.ethiodeploy.app"
+    urls = [
+        base_url + url_for("home"),
+        base_url + url_for("explore"),
+    ]
+    public_posts = Post.query.filter_by(active=True).order_by(Post.created_at.desc()).all()
+    urls.extend(base_url + url_for("detail", pid=post.id) for post in public_posts)
+
+    entries = "".join(
+        f"<url><loc>{escape(url)}</loc></url>" for url in urls
+    )
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        + entries +
+        '</urlset>'
+    )
+    return Response(xml, mimetype="application/xml")
+
+@app.get("/robots.txt")
+def robots():
+    content = (
+        "User-agent: *\\n"
+        "Allow: /\\n"
+        "Disallow: /dashboard\\n"
+        "Disallow: /admin\\n"
+        "Sitemap: https://skillswap-lanka.ethiodeploy.app/sitemap.xml\\n"
+    )
+    return Response(content, mimetype="text/plain")
+
 @app.get("/explore")
 def explore():
     category=request.args.get("category","")
